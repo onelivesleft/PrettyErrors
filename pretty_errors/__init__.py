@@ -727,15 +727,45 @@ def excepthook(exception_type, exception_value, traceback):
                     tracebacks = tracebacks[-writer.config.stack_depth:]
             final = len(tracebacks) - 1
 
+        last_location = None
+        location_count = 0
+        suppressed_count = 0
+        recursive_cutoff = 3
+
+        def write_suppressed():
+            if suppressed_count > 0:
+                writer.output_text('')
+                writer.output_text([
+                    writer.config.line_color,
+                    '  [Previous line repeated %d more time%s]' % (
+                        suppressed_count, 's' if suppressed_count > 1 else ''
+                    )
+                ])
+
         for count, traceback in enumerate(tracebacks):
-            path = os.path.normpath(traceback.tb_frame.f_code.co_filename).lower()
+            frame = traceback.tb_frame
+            code = frame.f_code
+            location = (code.co_filename, traceback.tb_lineno, code.co_name)
+            if location == last_location:
+                location_count += 1
+                if location_count > recursive_cutoff and count != final:
+                    suppressed_count += 1
+                    continue
+            else:
+                write_suppressed()
+                suppressed_count = 0
+                last_location = location
+                location_count = 1
+            if suppressed_count > 0:
+                write_suppressed()
+                suppressed_count = 0
+
+            path = os.path.normpath(code.co_filename).lower()
             check_for_pathed_config(path)
 
             if writer.config.infix != None and count != 0:
                 output_stderr.write(writer.config.infix)
 
-            frame = traceback.tb_frame
-            code = frame.f_code
             writer.write_location(code.co_filename, traceback.tb_lineno, code.co_name)
             code_string = writer.write_code(code.co_filename, traceback.tb_lineno, frame.f_globals, count == final)
 
@@ -758,6 +788,8 @@ def excepthook(exception_type, exception_value, traceback):
                         else:
                             output += [value]
                         writer.output_text(output)
+
+        write_suppressed()
 
     writer.config = writer.default_config
 
